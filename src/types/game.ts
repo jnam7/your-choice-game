@@ -130,7 +130,7 @@ export interface GameActions {
   // 게임 제어 흐름
   startGame: (autoStartVoting?: boolean) => void
   showQuestion: () => void
-  startVoting: (customTimeLimit?: number) => void
+  startVoting: (customTimeLimit?: number, skipEmit?: boolean) => void
   startRevealing: () => void
   submitVote: (playerId: string, choice: 'A' | 'B') => void
   vote?: (playerId: string, choice: 'A' | 'B') => void

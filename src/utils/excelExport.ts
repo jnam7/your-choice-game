@@ -32,17 +32,23 @@ export function exportGameResultsToExcel(
   csvContent += '라운드,카테고리,선택지 A,선택지 B,A 투표수,B 투표수,다수/결과,탈락자 수,미투표 탈락자 수,생존자 수\n'
 
   roundResults.forEach((r, idx) => {
+    const modeLabel = r.ruleMode === 'minority' ? '소수 승리' : '다수 승리'
     const majorityText =
       r.majority === 'tie'
         ? '동률(전원생존)'
         : r.majority === 'A'
-          ? 'A(레드) 승리'
-          : 'B(블루) 승리'
+          ? `A(레드) ${modeLabel}`
+          : `B(블루) ${modeLabel}`
 
-    const cleanOptionA = `"${r.question.optionA.replace(/"/g, '""')}"`
-    const cleanOptionB = `"${r.question.optionB.replace(/"/g, '""')}"`
+    const optA = String(r.question?.optionA || '')
+    const optB = String(r.question?.optionB || '')
+    const category = String(r.question?.category || '-')
+    const cleanOptionA = `"${optA.replace(/"/g, '""')}"`
+    const cleanOptionB = `"${optB.replace(/"/g, '""')}"`
+    const elimCount = Array.isArray(r.eliminated) ? r.eliminated.length : 0
+    const survCount = Array.isArray(r.survivors) ? r.survivors.length : 0
 
-    csvContent += `${idx + 1},${r.question.category},${cleanOptionA},${cleanOptionB},${r.votesA},${r.votesB},${majorityText},${r.eliminated.length},${r.nonVoters},${r.survivors.length}\n`
+    csvContent += `${idx + 1},${category},${cleanOptionA},${cleanOptionB},${r.votesA ?? 0},${r.votesB ?? 0},${majorityText},${elimCount},${r.nonVoters ?? 0},${survCount}\n`
   })
 
   csvContent += '\n'
@@ -73,9 +79,10 @@ export function exportGameResultsToExcel(
 
     const statusText = p.status === 'alive' ? '최종 생존 (우승)' : '탈락'
     const roundText = p.eliminatedRound ? `R${p.eliminatedRound}` : '-'
-    const joinTime = new Date(p.joinedAt).toLocaleTimeString('ko-KR')
+    const joinTime = p.joinedAt ? new Date(p.joinedAt).toLocaleTimeString('ko-KR') : '-'
+    const safeNick = String(p.nickname || '참가자').replace(/"/g, '""')
 
-    csvContent += `${rankText},"${p.nickname.replace(/"/g, '""')}",${statusText},${roundText},${joinTime}\n`
+    csvContent += `${rankText},"${safeNick}",${statusText},${roundText},${joinTime}\n`
   })
 
   // 브라우저 파일 다운로드 트리거

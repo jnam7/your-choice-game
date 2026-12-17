@@ -860,6 +860,7 @@ export function syncPlugin(): Plugin {
           }
           let player = ch.gameState.players.find((p) => (requestedId && p.id === requestedId) || p.nickname === nickname)
           const isLobby = ch.gameState.phase === 'lobby'
+          let stateChanged = false
           if (!player) {
             player = {
               id: requestedId || ('p_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
@@ -869,16 +870,25 @@ export function syncPlugin(): Plugin {
               joinedAt: Date.now(),
             }
             ch.gameState.players.push(player)
+            stateChanged = true
           } else {
+            const prevId = player.id
+            const prevNick = player.nickname
+            const prevStatus = player.status
             if (requestedId) player.id = requestedId
             player.nickname = nickname
             if (isLobby) {
               player.status = 'alive'
               player.isAlive = true
             }
+            if (prevId !== player.id || prevNick !== player.nickname || prevStatus !== player.status) {
+              stateChanged = true
+            }
           }
-          broadcastState(ch.id)
-          broadcastPlayerJoined(player, ch.id)
+          if (stateChanged) {
+            broadcastState(ch.id)
+            broadcastPlayerJoined(player, ch.id)
+          }
           socket.emit('sync', ch.gameState)
           socket.emit('game:sync', ch.gameState)
           if (callback) callback({ success: true, player, players: ch.gameState.players, channelId: ch.id })

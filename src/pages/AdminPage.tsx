@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { QRCodeSVG, QRCodeCanvas } from 'qrcode.react'
 import { socket } from '../socket'
@@ -493,9 +493,16 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
   // 3. 결과 공개(result) 단계는 서버(server.js)가 5초 타이머 후 다음 라운드 또는 게임오버로 단일 주도 전환
   const [autoAdvance, setAutoAdvance] = useState(true)
   const [resultCountdown, setResultCountdown] = useState(5)
+  const mcManualQuestionRef = useRef(false)
+
+  const handleToggleAutoAdvance = () => {
+    const next = !autoAdvance
+    setAutoAdvance(next)
+    socket.emit('admin:set_auto_advance', { channelId, autoAdvance: next })
+  }
 
   useEffect(() => {
-    if (phase !== 'result' || isPaused) {
+    if (phase !== 'result' || isPaused || !autoAdvance) {
       setResultCountdown(5)
       return
     }
@@ -506,11 +513,16 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
     }, 1000)
 
     return () => clearInterval(timer)
-  }, [phase, isPaused])
+  }, [phase, isPaused, autoAdvance])
 
-  // 자동 진행 활성화 시 문제(question) 단계에서 멈추지 않고 2초 후 15초 투표 자동 시작
+  // 자동 진행 활성화 시 문제(question) 단계에서 2초 후 투표 자동 시작 (단, MC 수동 읽기 모드에서는 대기)
   useEffect(() => {
-    if (phase === 'question' && autoAdvance && !isPaused) {
+    if (phase !== 'question') {
+      mcManualQuestionRef.current = false
+      return
+    }
+    if (mcManualQuestionRef.current) return
+    if (autoAdvance && !isPaused) {
       const timer = setTimeout(() => {
         startVoting(timeLimit || 15)
       }, 2000)
@@ -519,6 +531,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
   }, [phase, autoAdvance, isPaused, startVoting, timeLimit])
 
   const handleStartVoting = () => {
+    mcManualQuestionRef.current = false
     startVoting(timeLimit)
   }
 
@@ -528,16 +541,13 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
 
   const [copied, setCopied] = useState(false)
 
-  // 마스터 볼륨 및 음소거 조절 핸들러 (BGM + 모든 효과음 동시 제어)
+  // 마스터 볼륨 및 음소거 조절 핸들러 (setMasterVolume/toggleMute 내부에서 admin:set_volume 1회 전송)
   const handleVolumeChange = (vol: number) => {
     setMasterVolume(vol)
-    socket.emit('admin:set_volume', { channelId, masterVolume: vol, isMuted, volume: vol })
   }
 
   const handleToggleMute = () => {
-    const nextMuted = !isMuted
     toggleMute()
-    socket.emit('admin:set_volume', { channelId, masterVolume, isMuted: nextMuted, volume: masterVolume })
   }
 
   const handleDownloadQR = () => {
@@ -878,6 +888,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
                   <div className="flex flex-col sm:flex-row gap-3">
                     <button
                       onClick={() => {
+                        mcManualQuestionRef.current = false
                         startGame(true)
                       }}
                       disabled={alivePlayers.length < 1}
@@ -889,6 +900,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
                     </button>
                     <button
                       onClick={() => {
+                        mcManualQuestionRef.current = true
                         startGame(false)
                       }}
                       disabled={alivePlayers.length < 1}
@@ -1075,7 +1087,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
                           : `➡️ 즉시 다음 라운드 진행 (${currentResult.survivors.length}명 생존)`}
                       </button>
                       <button
-                        onClick={() => setAutoAdvance(!autoAdvance)}
+                        onClick={handleToggleAutoAdvance}
                         className={`px-4 py-4 rounded-xl font-bold text-xs md:text-sm border transition-all ${autoAdvance
                             ? 'bg-green-950/50 border-green-500/60 text-green-300'
                             : 'bg-gray-800 border-gray-600 text-gray-400'

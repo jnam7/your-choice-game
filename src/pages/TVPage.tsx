@@ -650,12 +650,17 @@ function TVVoting() {
     return () => clearInterval(timer)
   }, [votingDeadline, isPaused])
 
-  // 투표 마감 5초 전 매초 카운트다운 틱 효과음 (3초 이하는 긴박한 비프음)
+  // 투표 마감 5초 전 매초 카운트다운 틱 효과음 + BGM 볼륨 25% 자동 감쇠 (Audio Ducking)
   useEffect(() => {
+    if (isPaused) return
+    const baseVolume = isMuted ? 0 : (masterVolume ?? 0.8)
     if (timeLeft <= 5 && timeLeft > 0) {
+      setBgmVolume(isMuted ? 0 : Math.max(0.05, baseVolume * 0.25))
       playCountdownTick(timeLeft <= 3)
+    } else if (timeLeft > 5) {
+      setBgmVolume(baseVolume)
     }
-  }, [timeLeft])
+  }, [timeLeft, isPaused, masterVolume, isMuted])
 
   if (!currentQuestion) {
     return (
@@ -1395,26 +1400,7 @@ export default function TVPage() {
     }
   }, [bgmEnabled, currentChannelId])
 
-  // 3. 남은 시간 5초 이하 시 BGM 볼륨 25% 자동 감쇠 (Audio Ducking) 적용
-  useEffect(() => {
-    if (phase !== 'voting') return
-
-    const baseVolume = isMuted ? 0 : (masterVolume ?? 0.8)
-
-    if (timeLeft <= 5 && timeLeft > 0) {
-      // 5초 이하 구간: 기존 볼륨의 25% 수준으로 하향
-      setBgmVolume(isMuted ? 0 : Math.max(0.05, baseVolume * 0.25))
-
-      // 매 초 초침 효과음 1회 재생
-      if (lastTickSecondRef.current !== timeLeft) {
-        lastTickSecondRef.current = timeLeft
-        playCountdownTick(timeLeft <= 3)
-      }
-    } else if (timeLeft > 5) {
-      setBgmVolume(baseVolume)
-      lastTickSecondRef.current = -1
-    }
-  }, [timeLeft, phase, masterVolume, isMuted])
+  // 3. 5초 이하 Audio Ducking 및 틱 효과음은 TVVoting의 절대 타임스탬프 기반 타이머에서 단일 처리 (중복 틱 방지)
 
   // 2. 게임 페이즈(단계) 및 일시정지에 따른 전역 BGM 재생/정지 (15초 카운트다운 0초 즉시 재생)
   const prevPhaseRef = useRef<string>(phase)

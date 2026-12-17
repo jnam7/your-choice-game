@@ -50,14 +50,6 @@ function loadPersistedState(ch: string = initialChannelId): Partial<GameState> {
         parsed.votes = {}
         parsed.currentResult = null
         parsed.currentPlayerId = null
-        try {
-          localStorage.removeItem(`lasttwo_player_id_ch_${ch}`)
-          localStorage.removeItem(`lasttwo_player_nickname_ch_${ch}`)
-          if (ch === '1') {
-            localStorage.removeItem('lasttwo_player_id')
-            localStorage.removeItem('lasttwo_player_nickname')
-          }
-        } catch { }
       }
       return parsed
     }
@@ -133,10 +125,15 @@ let chatChannel: BroadcastChannel | null = null
 if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
   chatChannel = new BroadcastChannel('lasttwo_chat_channel')
   chatChannel.onmessage = (event) => {
+    const currentCh = useGameStore.getState().channelId || '1'
+    if (event.data?.channelId && event.data.channelId !== currentCh) return
     if (event.data?.type === 'NEW_CHAT_MESSAGE') {
-      useGameStore.setState((prev) => ({
-        chatMessages: [event.data.message, ...prev.chatMessages].slice(0, 50),
-      }))
+      useGameStore.setState((prev) => {
+        if (prev.chatMessages.some((m) => m.id === event.data.message?.id)) return prev
+        return {
+          chatMessages: [event.data.message, ...prev.chatMessages].slice(0, 50),
+        }
+      })
     } else if (event.data?.type === 'CLEAR_CHAT') {
       useGameStore.setState({ chatMessages: [] })
     }
@@ -318,7 +315,7 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
 
       if (chatChannel) {
         try {
-          chatChannel.postMessage({ type: 'NEW_CHAT_MESSAGE', message: newMsg })
+          chatChannel.postMessage({ type: 'NEW_CHAT_MESSAGE', channelId, message: newMsg })
         } catch (e) { }
       }
     },
@@ -334,10 +331,11 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
     },
 
     clearChatMessages: () => {
+      const channelId = get().channelId || '1'
       set({ chatMessages: [] })
       if (chatChannel) {
         try {
-          chatChannel.postMessage({ type: 'CLEAR_CHAT' })
+          chatChannel.postMessage({ type: 'CLEAR_CHAT', channelId })
         } catch (e) { }
       }
       persist()
@@ -436,36 +434,31 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
       }
       persist()
 
-      // 서버에 클라이언트 ID와 함께 웹소켓 참가자 등록 요청
-      socket.emit('player:join', { channelId, id, nickname }, (response: any) => {
-        if (response?.player?.id && response.player.id !== id) {
-          set({ currentPlayerId: response.player.id })
-          localStorage.setItem(`lasttwo_player_id_ch_${channelId}`, response.player.id)
-          if (channelId === '1') localStorage.setItem('lasttwo_player_id', response.player.id)
-        }
-      })
-
-      // 백업 HTTP REST 참가 등록 (웹소켓 연결 지연 시 즉각 백업)
-      fetch(`/api/game/join?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, id, nickname }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.player?.id && data.player.id !== id) {
-            set({ currentPlayerId: data.player.id })
-            localStorage.setItem(`lasttwo_player_id_ch_${channelId}`, data.player.id)
-            if (channelId === '1') localStorage.setItem('lasttwo_player_id', data.player.id)
+      // 서버에 클라이언트 ID와 함께 참가자 등록 요청 (소켓 우선 1회, 미연결 시 HTTP 백업)
+      if (socket.connected) {
+        socket.emit('player:join', { channelId, id, nickname }, (response: any) => {
+          if (response?.player?.id && response.player.id !== id) {
+            set({ currentPlayerId: response.player.id })
+            localStorage.setItem(`lasttwo_player_id_ch_${channelId}`, response.player.id)
+            if (channelId === '1') localStorage.setItem('lasttwo_player_id', response.player.id)
           }
         })
-        .catch(() => { })
-
-      fetch(`/api/join?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, id, nickname }),
-      }).catch(() => { })
+      } else {
+        fetch(`/api/game/join?channel=${channelId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ channelId, id, nickname }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.player?.id && data.player.id !== id) {
+              set({ currentPlayerId: data.player.id })
+              localStorage.setItem(`lasttwo_player_id_ch_${channelId}`, data.player.id)
+              if (channelId === '1') localStorage.setItem('lasttwo_player_id', data.player.id)
+            }
+          })
+          .catch(() => { })
+      }
 
       return id
     },
@@ -567,28 +560,28 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
 
       const state = get()
       const channelId = state.channelId || '1'
-      // 3번 서바이벌 퀴즈 규격: admin:start_game 서버 이벤트 전송
-      socket.emit('admin:start_game', {
+      // 3번 서바이벌 퀴즈 규격: 소켓 연결 시 admin:start_game 1회 전송 (미연결 시 HTTP 백업)
+      const startPayload = {
         channelId,
         autoStartVoting,
         ruleMode: currentRule,
         timeLimit: state.timeLimit || 15,
         question: state.currentQuestion,
-      })
-      fetch(`/api/game/start?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          channelId,
-          autoStartVoting,
-          ruleMode: currentRule,
-          timeLimit: state.timeLimit || 15,
-          question: state.currentQuestion,
-        }),
-      }).catch(() => { })
+        questionsList: state.questionsList,
+      }
+      if (socket.connected) {
+        socket.emit('admin:start_game', startPayload)
+      } else {
+        fetch(`/api/game/start?channel=${channelId}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(startPayload),
+        }).catch(() => { })
+      }
 
       if (autoStartVoting) {
-        get().startVoting()
+        // 서버가 admin:start_game(autoStartVoting: true)에서 이미 투표를 시작하므로 중복 admin:start_voting emit 생략
+        get().startVoting(undefined, true)
       } else {
         persist()
       }
@@ -597,13 +590,14 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
     showQuestion: () => {
       const { usedQuestionIds, questionsList, ruleMode } = get()
 
-      // 현재 ruleMode에 따른 대상 질문 풀 (majority: 1~100번 / minority: 101번 이상)
+      // 현재 ruleMode에 따른 대상 질문 풀 (majority: 1~100번 / minority: 101번 이상 / 커스텀 문제 포함)
+      const isCustomQuestion = (q: Question) => typeof q.id === 'string' || Number.isNaN(Number(q.id))
       let targetPool: Question[]
       if (ruleMode === 'minority') {
-        const poolFromList = questionsList.filter((q) => Number(q.id) >= 101)
+        const poolFromList = questionsList.filter((q) => isCustomQuestion(q) || Number(q.id) >= 101)
         targetPool = poolFromList.length > 0 ? poolFromList : minorityQuestions
       } else {
-        const poolFromList = questionsList.filter((q) => Number(q.id) <= 100)
+        const poolFromList = questionsList.filter((q) => isCustomQuestion(q) || Number(q.id) <= 100)
         targetPool = poolFromList.length > 0 ? poolFromList : majorityQuestions
       }
 
@@ -631,7 +625,7 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
       persist()
     },
 
-    startVoting: (customTimeLimit?: number) => {
+    startVoting: (customTimeLimit?: number, skipEmit = false) => {
       clearDummyVoteTimers()
       const limit = customTimeLimit || get().timeLimit || 15
       const deadline = Date.now() + limit * 1000
@@ -647,9 +641,11 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
       })
       persist()
 
-      // 3번 서바이벌 퀴즈 규격 이벤트 전송 (절대 타임스탬프 votingEndTime 포함)
-      const channelId = get().channelId || '1'
-      socket.emit('admin:start_voting', { channelId, timeLimit: limit, votingDeadline: deadline, votingEndTime: deadline })
+      // 3번 서바이벌 퀴즈 규격 이벤트 전송 (절대 타임스탬프 votingEndTime 포함, 중복 발사 방지)
+      if (!skipEmit) {
+        const channelId = get().channelId || '1'
+        socket.emit('admin:start_voting', { channelId, timeLimit: limit, votingDeadline: deadline, votingEndTime: deadline })
+      }
 
       // 생존해 있는 더미 참가자 자동 무작위 투표 시뮬레이션 가동
       get().simulateDummyVotes()
@@ -996,9 +992,9 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
       get().showQuestion()
       const nextQ = get().currentQuestion
 
-      // 3번 서바이벌 퀴즈 규격 이벤트 전송 및 투표 시작
+      // 3번 서바이벌 퀴즈 규격 이벤트 전송 (서버가 admin:next_round에서 startServerVoting을 수행하므로 중복 emit 생략)
       socket.emit('admin:next_round', { channelId, timeLimit: timeLimit || 15, question: nextQ })
-      get().startVoting(timeLimit || 15)
+      get().startVoting(timeLimit || 15, true)
     },
 
     enterFinals: () => {

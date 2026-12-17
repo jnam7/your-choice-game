@@ -2,17 +2,23 @@ import { useState, useRef, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useGameStore } from '../store/gameStore'
 import { socket } from '../socket'
+import { getChannelIdFromUrl, getChannelRoomName } from '../utils/channel'
 
 export function LiveChatDrawer() {
   const [isOpen, setIsOpen] = useState(false)
   const [text, setText] = useState('')
-  const { chatMessages, sendChatMessage, currentPlayerId } = useGameStore()
+  const { chatMessages, sendChatMessage, currentPlayerId, channelId: storeChannelId } = useGameStore()
+  const channelId = storeChannelId || getChannelIdFromUrl()
   const safeMessages = Array.isArray(chatMessages) ? chatMessages : []
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    socket.emit('join:room', { roomId: 'room:survival_quiz_main' })
-  }, [])
+    const roomId = getChannelRoomName(channelId)
+    socket.emit('join:room', { roomId, channelId })
+    if (channelId === '1') {
+      socket.emit('join:room', { roomId: 'room:survival_quiz_main', channelId: '1' })
+    }
+  }, [channelId])
 
   const quickReactions = ['A 가자! 🔥', 'B 가자! 🚀', '살았다! 🎉', '아 탈락 ㅠㅠ 💀', 'ㅋㅋㅋ', '대박']
 

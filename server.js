@@ -89,6 +89,7 @@ function createInitialGameState(channelId = '1') {
     isGameOver: false,
     soleWinnerId: null,
     isPaused: false,
+    autoAdvance: true,
     timeLimit: 15,
     votingDeadline: null,
     timeLeft: 15,
@@ -108,6 +109,7 @@ function getChannel(channelId = '1') {
       revealingTimer: null,
       resultTransitionTimer: null,
       usedQuestionIdsServer: new Set(),
+      customQuestions: null,
       lastServerNextRoundTime: 0,
     })
   }
@@ -426,11 +428,35 @@ const serverMinorityQuestions = [
   { id: 103, category: '직장/곤란', optionA: '직속 팀장님 바로 앞에서 치명적 엑셀 실수', optionB: '대표님 주재 전사 타운홀 미팅에서 대놓고 졸기', isFinals: false },
   { id: 104, category: '직장/곤란', optionA: '매주 금요일 사내 회식 필참 1년', optionB: '사내 모든 회식 및 부서 친목 영구 금지', isFinals: false },
   { id: 105, category: '직장/곤란', optionA: '직속 상사 결혼식 단독 사회자 맡기', optionB: '직속 상사 부모님 칠순 잔치 단독 축가 부르기', isFinals: false },
+  { id: 106, category: '직장/곤란', optionA: '매일 출근길 지하철 1시간 서서 가기', optionB: '매일 퇴근길 버스 막혀서 1시간 30분 앉아 가기', isFinals: false },
+  { id: 107, category: '직장/곤란', optionA: '화장실 없는 사무실(1층까지 내려가야 함)', optionB: '에어컨/히터 없는 사무실(선풍기·난로만 가능)', isFinals: false },
+  { id: 108, category: '직장/곤란', optionA: '모니터 화면이 항상 뒤에서 다 보이는 자리', optionB: '출입문 바로 앞이라 하루 종일 문 여닫는 소리 듣는 자리', isFinals: false },
+  { id: 109, category: '직장/곤란', optionA: '업무 메신저 읽씹하는 상사', optionB: '밤 11시에도 단톡방에 업무 지시 올리는 상사', isFinals: false },
+  { id: 110, category: '직장/곤란', optionA: '전사 단톡방에 상사 뒷담화 잘못 보내기', optionB: '대표님께 실수로 반말 카톡 보내기', isFinals: false },
+  { id: 111, category: '일상/밸런스', optionA: '평생 스마트폰 배터리 10% 이하로만 살기', optionB: '평생 와이파이/데이터 속도 3G로만 살기', isFinals: false },
+  { id: 112, category: '일상/밸런스', optionA: '평생 여름(35도)만 있는 세상', optionB: '평생 겨울(영하 15도)만 있는 세상', isFinals: false },
+  { id: 113, category: '일상/밸런스', optionA: '평생 양치질 하루 10번 필수', optionB: '평생 샤워 하루 3번 필수', isFinals: false },
+  { id: 114, category: '일상/밸런스', optionA: '평생 탄산 빠진 김빠진 음료만 마시기', optionB: '평생 눅눅해진 과자만 먹기', isFinals: false },
+  { id: 115, category: '일상/밸런스', optionA: '매번 엘리베이터 눈앞에서 문 닫히기', optionB: '매번 횡단보도 눈앞에서 빨간불 바뀌기', isFinals: false },
+  { id: 116, category: '일상/밸런스', optionA: '내 검색 기록 가족에게 전체 공개', optionB: '내 갤러리 사진 직장 동료에게 전체 공개', isFinals: false },
+  { id: 117, category: '일상/밸런스', optionA: '평생 알람 1개도 못 맞추고 기상하기', optionB: '평생 매일 새벽 5시에 강제 기상하기', isFinals: false },
+  { id: 118, category: '일상/밸런스', optionA: '여행 가서 5일 내내 폭우 쏟아지기', optionB: '여행 가서 캐리어 통째로 분실하기', isFinals: false },
+  { id: 119, category: '일상/밸런스', optionA: '평생 이어폰 한쪽만 들리기', optionB: '평생 영상 볼 때 싱크 0.5초 밀리기', isFinals: false },
+  { id: 120, category: '일상/밸런스', optionA: '1년 동안 커피·카페인 완전 금지', optionB: '1년 동안 배달 음식 완전 금지', isFinals: false },
 ]
 
 function getNextServerQuestion(channelId = '1', ruleMode) {
   const ch = getChannel(channelId)
-  const pool = ruleMode === 'minority' ? serverMinorityQuestions : serverMajorityQuestions
+  let pool
+  if (Array.isArray(ch.customQuestions) && ch.customQuestions.length > 0) {
+    const isCustom = (q) => typeof q.id === 'string' || Number.isNaN(Number(q.id))
+    const filtered = ruleMode === 'minority'
+      ? ch.customQuestions.filter((q) => isCustom(q) || Number(q.id) >= 101)
+      : ch.customQuestions.filter((q) => isCustom(q) || Number(q.id) <= 100)
+    pool = filtered.length > 0 ? filtered : (ruleMode === 'minority' ? serverMinorityQuestions : serverMajorityQuestions)
+  } else {
+    pool = ruleMode === 'minority' ? serverMinorityQuestions : serverMajorityQuestions
+  }
   let available = pool.filter((q) => !ch.usedQuestionIdsServer.has(q.id))
   if (available.length === 0) {
     ch.usedQuestionIdsServer.clear()
@@ -447,11 +473,15 @@ function scheduleServerResultTransition(channelId = '1') {
     clearTimeout(ch.resultTransitionTimer)
     ch.resultTransitionTimer = null
   }
+  if (ch.gameState.autoAdvance === false) {
+    console.log(`⏸️ [CH ${ch.id} TRANSITION] 자동진행 OFF 상태 -> 수동 다음 라운드 대기`)
+    return
+  }
   console.log(`⏱️ [CH ${ch.id} TRANSITION] 결과 공개 5초 후 전환 예약됨`)
 
   ch.resultTransitionTimer = setTimeout(() => {
     ch.resultTransitionTimer = null
-    if (ch.gameState.phase !== 'result' || ch.gameState.isPaused) {
+    if (ch.gameState.phase !== 'result' || ch.gameState.isPaused || ch.gameState.autoAdvance === false) {
       return
     }
 
@@ -721,6 +751,7 @@ io.on('connection', (socket) => {
 
       let player = ch.gameState.players.find((p) => (requestedId && p.id === requestedId) || p.nickname === nickname)
       const isLobby = ch.gameState.phase === 'lobby'
+      let stateChanged = false
       if (!player) {
         player = {
           id: requestedId || ('p_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
@@ -730,22 +761,31 @@ io.on('connection', (socket) => {
           joinedAt: Date.now(),
         }
         ch.gameState.players.push(player)
+        stateChanged = true
         console.log(`👤 [CH ${ch.id} PLAYER JOIN] ${nickname} (ID: ${player.id}) - 현재 총 ${ch.gameState.players.length}명`)
       } else {
+        const prevId = player.id
+        const prevNick = player.nickname
+        const prevStatus = player.status
         if (requestedId) player.id = requestedId
         player.nickname = nickname
         if (isLobby) {
           player.status = 'alive'
           player.isAlive = true
         }
-        console.log(`🔄 [CH ${ch.id} PLAYER RE-JOIN] ${nickname} (ID: ${player.id}) - 현재 총 ${ch.gameState.players.length}명`)
+        if (prevId !== player.id || prevNick !== player.nickname || prevStatus !== player.status) {
+          stateChanged = true
+        }
       }
 
       if (player) {
         player.socketId = socket.id
       }
-      broadcastState(ch.id)
-      broadcastPlayerJoined(player, ch.id)
+      // 신규 입장 또는 정보 변경 시에만 전체 브로드캐스트 (중복 재등록 패킷 폭주 원천 차단)
+      if (stateChanged) {
+        broadcastState(ch.id)
+        broadcastPlayerJoined(player, ch.id)
+      }
       socket.emit('sync', ch.gameState)
       socket.emit('game:sync', ch.gameState)
       if (callback) callback({ success: true, player, players: ch.gameState.players, channelId: ch.id })
@@ -875,7 +915,14 @@ io.on('connection', (socket) => {
         p.eliminatedRound = undefined
       })
 
-      if (data?.question) ch.gameState.currentQuestion = data.question
+      if (data?.question) {
+        ch.gameState.currentQuestion = data.question
+        ch.usedQuestionIdsServer.clear()
+        if (data.question.id !== undefined) ch.usedQuestionIdsServer.add(data.question.id)
+      }
+      if (Array.isArray(data?.questionsList) && data.questionsList.length > 0) {
+        ch.customQuestions = data.questionsList
+      }
       if (data?.ruleMode) ch.gameState.ruleMode = data.ruleMode
 
       const limit = Number(data?.timeLimit) || ch.gameState.timeLimit || 15
@@ -1036,6 +1083,28 @@ io.on('connection', (socket) => {
   socket.on('admin:pause', handlePause)
   socket.on('admin:resume_game', handleResume)
   socket.on('admin:resume', handleResume)
+
+  // 관리자 자동 라운드 진행 ON/OFF 동기화
+  socket.on('admin:set_auto_advance', (data, callback) => {
+    try {
+      const chId = getEventChannelId(data)
+      const ch = getChannel(chId)
+      const enabled = Boolean(data?.autoAdvance)
+      ch.gameState.autoAdvance = enabled
+      if (!enabled) {
+        if (ch.resultTransitionTimer) {
+          clearTimeout(ch.resultTransitionTimer)
+          ch.resultTransitionTimer = null
+        }
+      } else if (ch.gameState.phase === 'result' && !ch.gameState.isPaused) {
+        scheduleServerResultTransition(ch.id)
+      }
+      console.log(`⚡ [CH ${ch.id} AUTO ADVANCE] -> ${enabled ? 'ON' : 'OFF'}`)
+      if (callback) callback({ success: true, autoAdvance: enabled })
+    } catch (e) {
+      if (callback) callback({ success: false })
+    }
+  })
 
   socket.on('admin:reset_game', (data, callback) => {
     const chId = getEventChannelId(data)
@@ -1445,7 +1514,14 @@ app.post('/api/game/start', (req, res) => {
       p.isAlive = true
       p.eliminatedRound = undefined
     })
-    if (data.question) ch.gameState.currentQuestion = data.question
+    if (data.question) {
+      ch.gameState.currentQuestion = data.question
+      ch.usedQuestionIdsServer.clear()
+      if (data.question.id !== undefined) ch.usedQuestionIdsServer.add(data.question.id)
+    }
+    if (Array.isArray(data.questionsList) && data.questionsList.length > 0) {
+      ch.customQuestions = data.questionsList
+    }
     if (data.ruleMode) ch.gameState.ruleMode = data.ruleMode
     const limit = Number(data.timeLimit) || ch.gameState.timeLimit || 15
     ch.gameState.timeLimit = limit
@@ -1596,6 +1672,7 @@ const handleHttpJoin = (req, res) => {
     }
     let player = ch.gameState.players.find((p) => (requestedId && p.id === requestedId) || p.nickname === nickname)
     const isLobby = ch.gameState.phase === 'lobby'
+    let stateChanged = false
     if (!player) {
       player = {
         id: requestedId || ('p_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
@@ -1605,18 +1682,26 @@ const handleHttpJoin = (req, res) => {
         joinedAt: Date.now(),
       }
       ch.gameState.players.push(player)
+      stateChanged = true
       console.log(`👤 [CH ${ch.id} HTTP JOIN] ${nickname} (ID: ${player.id}) - 현재 총 ${ch.gameState.players.length}명`)
     } else {
+      const prevId = player.id
+      const prevNick = player.nickname
+      const prevStatus = player.status
       if (requestedId) player.id = requestedId
       player.nickname = nickname
       if (isLobby) {
         player.status = 'alive'
         player.isAlive = true
       }
-      console.log(`🔄 [CH ${ch.id} HTTP RE-JOIN] ${nickname} (ID: ${player.id}) - 현재 총 ${ch.gameState.players.length}명`)
+      if (prevId !== player.id || prevNick !== player.nickname || prevStatus !== player.status) {
+        stateChanged = true
+      }
     }
-    broadcastState(ch.id)
-    broadcastPlayerJoined(player, ch.id)
+    if (stateChanged) {
+      broadcastState(ch.id)
+      broadcastPlayerJoined(player, ch.id)
+    }
     res.json({ success: true, player, players: ch.gameState.players, channelId: ch.id })
   } catch (e) {
     res.status(500).json({ success: false, error: e.message })

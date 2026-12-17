@@ -516,19 +516,8 @@ export function preloadAudioAssets(): void {
     // 1) Web Audio API 컨텍스트 깨우기 및 워밍업
     unlockAudioContext()
 
-    // 2) BGM 파일 백그라운드 프리로드 캐싱 (preload="auto", load()만 호출)
-    const preAudio = new Audio()
-    preAudio.preload = 'auto'
-    preAudio.src = '/sounds/game_start.mp3'
-    preAudio.onerror = () => {
-      preAudio.src = '/audio/bgm.mp3'
-      preAudio.onerror = () => {
-        preAudio.src = '/bgm.mp3'
-        preAudio.load()
-      }
-      preAudio.load()
-    }
-    preAudio.load()
+    // 2) 전역 싱글톤 BGM 플레이어를 대기실에서 미리 초기화/로드하여 0ms 즉각 재생 보장
+    getBgmPlayer()
   } catch (err) {
     console.warn('[Audio Preload Notice]:', err)
   }

@@ -129,27 +129,8 @@ function NicknameForm({ onJoin }: { onJoin: (player: Player) => void }) {
       useGameStore.getState().setCurrentPlayer(localId)
       useGameStore.getState().addPlayer(trimmed, localId)
 
-      // 2. 대기실(WaitingRoom) 화면으로 0ms 즉각 전환
+      // 2. 대기실(WaitingRoom) 화면으로 0ms 즉각 전환 (소켓/HTTP 등록은 addPlayer 내부에서 단일 처리)
       onJoin(newPlayer)
-
-      // 3. 서버에 소켓 참가자 등록 비동기 전송 (소켓 응답 지연과 무관하게 입장 완료)
-      socket.emit('player:join', { channelId, id: localId, nickname: trimmed }, (res: any) => {
-        if (res?.success && res?.player) {
-          useGameStore.getState().setCurrentPlayer(res.player.id)
-        }
-      })
-
-      fetch(`/api/game/join?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, id: localId, nickname: trimmed }),
-      }).catch(() => { })
-
-      fetch(`/api/join?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, id: localId, nickname: trimmed }),
-      }).catch(() => { })
     } catch (err: any) {
       console.error('[NicknameForm handleSubmit error]', err)
       setError(`오류 발생: ${err?.message || err}`)
@@ -246,26 +227,33 @@ function WaitingRoom({
   const [editInput, setEditInput] = useState(currentPlayer?.nickname || '')
   const [editError, setEditError] = useState('')
 
-  // 대기실 체류 중 서버에 지속적 하트비트 등록 (관리자/TV에 접속 카운트 100% 누락 방지)
+  // 대기실 체류 중 누락 감지 시에만 안전하게 1회 재등록 (대규모 접속 시 패킷 폭주 방지)
   useEffect(() => {
     const channelId = useGameStore.getState().channelId || getChannelIdFromUrl()
     const localId = currentPlayer?.id || safeStorage.getItem(`lasttwo_player_id_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_id') : null)
     const localNick = currentPlayer?.nickname || safeStorage.getItem(`lasttwo_player_nickname_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_nickname') : null)
     if (!localId || !localNick) return
 
-    const ensureRegistered = () => {
-      socket.emit('player:join', { channelId, id: localId, nickname: localNick })
-      fetch(`/api/game/join?channel=${channelId}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channelId, id: localId, nickname: localNick }),
-      }).catch(() => { })
+    const ensureIfMissing = () => {
+      const state = useGameStore.getState()
+      if (state.phase !== 'lobby') return
+      const exists = state.players.some((p) => p && p.id === localId)
+      if (!exists) {
+        if (socket.connected) {
+          socket.emit('player:join', { channelId, id: localId, nickname: localNick })
+        } else {
+          fetch(`/api/game/join?channel=${channelId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channelId, id: localId, nickname: localNick }),
+          }).catch(() => { })
+        }
+      }
     }
 
-    ensureRegistered()
-    const timer = setInterval(ensureRegistered, 4000)
+    const timer = setInterval(ensureIfMissing, 8000)
     return () => clearInterval(timer)
-  }, [currentPlayer?.id, currentPlayer?.nickname, currentPlayer?.status, currentPlayer?.joinedAt])
+  }, [currentPlayer?.id, currentPlayer?.nickname])
 
   const handleSaveNickname = (e: React.FormEvent) => {
     e.preventDefault()
@@ -992,7 +980,7 @@ function EliminatedScreen() {
               <span className="text-blue-300">B: {lastResult.votesB}표</span>
             </div>
             <div className="text-[11px] text-gray-400">
-              승리: {lastResult.majority === 'tie' ? '동률' : `${lastResult.majority} 다수`}
+              승리: {lastResult.majority === 'tie' ? '동률' : `${lastResult.majority} ${lastResult.ruleMode === 'minority' ? '소수' : '다수'}`}
             </div>
           </div>
         )}
@@ -1109,12 +1097,19 @@ function clearLocalPlayerSession() {
     const channelId = useGameStore.getState().channelId || getChannelIdFromUrl()
     safeStorage.removeItem(`lasttwo_player_id_ch_${channelId}`)
     safeStorage.removeItem(`lasttwo_player_nickname_ch_${channelId}`)
-    safeStorage.removeItem('lasttwo_player_id')
-    safeStorage.removeItem('lasttwo_player_nickname')
-    safeStorage.removeItem('your_choice_game_state')
-    safeStorage.removeItem('lasttwo_game_state_v2')
+    if (channelId === '1') {
+      safeStorage.removeItem('lasttwo_player_id')
+      safeStorage.removeItem('lasttwo_player_nickname')
+    }
     if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.clear()
+      window.sessionStorage.removeItem(`player_session_${channelId}`)
+      window.sessionStorage.removeItem(`lasttwo_player_id_ch_${channelId}`)
+      window.sessionStorage.removeItem(`lasttwo_player_nickname_ch_${channelId}`)
+      if (channelId === '1') {
+        window.sessionStorage.removeItem('player_session')
+        window.sessionStorage.removeItem('lasttwo_player_id')
+        window.sessionStorage.removeItem('lasttwo_player_nickname')
+      }
     }
   } catch (e) { }
 }
@@ -1138,9 +1133,6 @@ export default function PlayerPage() {
 
   // 게임 진행 중(문제 풀이/투표) 단계 여부: 오직 이 단계에서만 예외적으로 튕김 방지용 복원 허용
   const isPlayPhase = phase === 'question' || phase === 'voting'
-
-  const savedId = safeStorage.getItem(`lasttwo_player_id_ch_${currentChannelId}`) || safeStorage.getItem('lasttwo_player_id')
-  const savedNickname = safeStorage.getItem(`lasttwo_player_nickname_ch_${currentChannelId}`) || safeStorage.getItem('lasttwo_player_nickname')
 
   // 0. 참가자 세션 복원 헬퍼
   const getPlayerSession = (chId: string) => {
