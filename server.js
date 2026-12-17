@@ -185,7 +185,7 @@ function clearAllTimers(channelId = '1') {
 }
 
 // 1. 서버 주도 투표 타이머 시작 (절대 타임스탬프 기반)
-function startServerVoting(channelId = '1', limit = 15) {
+function startServerVoting(channelId = '1', limit = 15, preserveVotes = false) {
   const ch = getChannel(channelId)
   clearAllTimers(ch.id)
   const duration = Number(limit) || 15
@@ -197,7 +197,9 @@ function startServerVoting(channelId = '1', limit = 15) {
   ch.gameState.votingEndTime = votingEndTime
   ch.gameState.timeLeft = duration
   ch.gameState.isPaused = false
-  ch.gameState.votes = {}
+  if (!preserveVotes) {
+    ch.gameState.votes = {}
+  }
 
   console.log(`⏱️ [CH ${ch.id} VOTING] ${duration}초 투표 시작 (종료 시각: ${votingEndTime})`)
   broadcastState(ch.id)
@@ -295,6 +297,10 @@ function computeAndPublishResult(channelId = '1') {
 
   if (votesA === votesB) {
     majority = 'tie'
+    eliminatedIds = [...nonVoterIds]
+  } else if (isMinorityMode && (votesA === 0 || votesB === 0)) {
+    // [소수의 선택 룰 - 0표 제외]: 한쪽이 0표면 득표한 쪽 생존, 미투표자만 탈락
+    majority = votesA > 0 ? 'A' : 'B'
     eliminatedIds = [...nonVoterIds]
   } else if (votesA > votesB) {
     if (isMinorityMode) {
@@ -1011,7 +1017,8 @@ io.on('connection', (socket) => {
     ch.gameState.isPaused = false
     if (ch.gameState.phase === 'voting' && ch.gameState.timeLeft > 0) {
       ch.gameState.votingDeadline = Date.now() + ch.gameState.timeLeft * 1000
-      startServerVoting(ch.id, ch.gameState.timeLeft)
+      // 투표 중 일시정지 -> 재개 시 기존 투표 데이터 보존 (preserveVotes = true)
+      startServerVoting(ch.id, ch.gameState.timeLeft, true)
     } else {
       broadcastState(ch.id)
       const room = getChannelRoom(ch.id)
@@ -1038,6 +1045,7 @@ io.on('connection', (socket) => {
     ch.gameState.roundNumber = 0
     ch.gameState.currentQuestion = null
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.isPaused = false
@@ -1072,6 +1080,7 @@ io.on('connection', (socket) => {
     ch.gameState.roundNumber = 0
     ch.gameState.currentQuestion = null
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.isPaused = false
@@ -1106,6 +1115,7 @@ io.on('connection', (socket) => {
     ch.gameState.roundNumber = 0
     ch.gameState.currentQuestion = null
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.isPaused = false
@@ -1135,10 +1145,12 @@ io.on('connection', (socket) => {
   socket.on('admin:clear_all_players', (data, callback) => {
     const chId = getEventChannelId(data)
     const ch = getChannel(chId)
+    clearAllTimers(ch.id)
     ch.gameState.phase = 'lobby'
     ch.gameState.roundNumber = 0
     ch.gameState.currentQuestion = null
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.players = []
@@ -1420,9 +1432,11 @@ app.post('/api/game/start', (req, res) => {
     const data = req.body || {}
     const chId = getReqChannelId(req)
     const ch = getChannel(chId)
+    clearAllTimers(ch.id)
     ch.gameState.roundNumber = 1
     ch.gameState.votes = {}
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.isPaused = false
@@ -1650,6 +1664,7 @@ app.post('/api/game/reset', (req, res) => {
     ch.gameState.roundNumber = 0
     ch.gameState.currentQuestion = null
     ch.gameState.currentResult = null
+    ch.gameState.roundResults = []
     ch.gameState.isGameOver = false
     ch.gameState.soleWinnerId = null
     ch.gameState.isPaused = false

@@ -66,7 +66,130 @@ function PhaseBadge({ phase, isFinals, isPaused }: { phase: string; isFinals?: b
 }
 
 export default function AdminPage() {
-  // 실시간 웹소켓 상태 동기화 (3번 서바이벌 퀴즈 동일)
+  const [authChannel, setAuthChannel] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return sessionStorage.getItem('admin_auth_channel')
+    }
+    return null
+  })
+  const [loginSelectedChannel, setLoginSelectedChannel] = useState<string>(() => getChannelIdFromUrl() || '1')
+  const [loginPassword, setLoginPassword] = useState<string>('')
+  const [loginError, setLoginError] = useState<string>('')
+
+  const handleLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoginError('')
+    const inputPass = loginPassword.trim()
+    if (!inputPass) {
+      setLoginError('비밀번호를 입력해주세요.')
+      return
+    }
+
+    const syncUrlChannel = (ch: string) => {
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href)
+        url.searchParams.set('channel', ch)
+        window.history.replaceState({}, '', url.toString())
+      }
+      useGameStore.getState().setChannelId(ch)
+    }
+
+    // 마스터 비밀번호 ('admin123')인 경우: master 인증
+    if (inputPass === CHANNEL_PASSWORDS.master) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('admin_auth_channel', 'master')
+      }
+      syncUrlChannel(loginSelectedChannel)
+      setAuthChannel('master')
+      return
+    }
+
+    // 선택된 채널 비밀번호 확인
+    const expectedPass = CHANNEL_PASSWORDS[loginSelectedChannel]
+    if (inputPass === expectedPass) {
+      if (typeof window !== 'undefined') {
+        sessionStorage.setItem('admin_auth_channel', loginSelectedChannel)
+      }
+      syncUrlChannel(loginSelectedChannel)
+      setAuthChannel(loginSelectedChannel)
+    } else {
+      setLoginError('비밀번호가 올바르지 않습니다.')
+    }
+  }
+
+  const handleLogout = () => {
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('admin_auth_channel')
+    }
+    setAuthChannel(null)
+    setLoginPassword('')
+    setLoginError('')
+  }
+
+  if (!authChannel) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-navy-dark via-navy to-navy-light flex items-center justify-center p-4">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          className="glass-card-dark max-w-md w-full p-8 border border-gold/30 rounded-2xl shadow-2xl text-white"
+        >
+          <div className="text-center mb-8">
+            <h1 className="font-display text-2xl text-gold text-shadow-glow mb-2">관리자 인증</h1>
+            <p className="text-gray-400 text-xs tracking-wider">접근 권한이 있는 채널과 비밀번호를 입력해주세요</p>
+          </div>
+
+          <form onSubmit={handleLoginSubmit} className="space-y-5">
+            <div>
+              <label className="block text-xs font-bold text-gold/80 mb-2">관리 채널 선택</label>
+              <select
+                value={loginSelectedChannel}
+                onChange={(e) => setLoginSelectedChannel(e.target.value)}
+                className="w-full bg-navy border border-gold/30 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-gold"
+              >
+                {AVAILABLE_CHANNELS.map((ch) => (
+                  <option key={ch} value={ch}>
+                    {ch}채널 관리자
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-gold/80 mb-2">비밀번호</label>
+              <input
+                type="password"
+                placeholder="채널 비밀번호 또는 마스터 비밀번호"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                className="w-full bg-navy border border-gold/30 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-gold placeholder:text-gray-500"
+                autoFocus
+              />
+            </div>
+
+            {loginError && (
+              <p className="text-red-400 text-xs font-bold text-center bg-red-950/40 py-2 rounded border border-red-500/30">
+                ⚠️ {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-3 bg-gradient-to-r from-gold-dark via-gold to-gold-dark text-navy-dark font-display font-extrabold text-sm rounded-lg shadow-lg hover:brightness-110 active:scale-95 transition-all"
+            >
+              대시보드 접속
+            </button>
+          </form>
+        </motion.div>
+      </div>
+    )
+  }
+
+  return <AdminDashboard authChannel={authChannel} onLogout={handleLogout} />
+}
+
+function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: string; onLogout: () => void }) {
+  // 실시간 웹소켓 상태 동기화 (인증 통과 후에만 실행)
   useSocketSync()
 
   // Zustand 원자적 선택자를 통한 실시간 반응성 100% 보장 (참가자 입장 및 phase 변경 즉각 리렌더링)
@@ -119,6 +242,7 @@ export default function AdminPage() {
   const toggleMute = useGameStore((s) => s.toggleMute)
 
   const handleChannelSwitch = (newCh: string) => {
+    if (authChannel !== 'master' && newCh !== authChannel) return
     if (channelId === newCh) return
     const prevCh = channelId
     socket.emit('leave:channel', { channelId: prevCh })
@@ -130,6 +254,18 @@ export default function AdminPage() {
       window.history.pushState({}, '', url.toString())
     }
   }
+
+  // 일반 채널 인증 상태에서 다른 채널 URL(?channel=X)로 접근/새로고침 시 인증된 채널로 강제 고정
+  useEffect(() => {
+    if (authChannel !== 'master' && channelId !== authChannel) {
+      setChannelId(authChannel)
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href)
+        url.searchParams.set('channel', authChannel)
+        window.history.replaceState({}, '', url.toString())
+      }
+    }
+  }, [authChannel, channelId, setChannelId])
 
   const handleRuleChange = (newMode: 'majority' | 'minority') => {
     if (ruleMode === newMode) return
@@ -176,58 +312,6 @@ export default function AdminPage() {
   const [tunnelUrl, setTunnelUrl] = useState('')
   const [localIp, setLocalIp] = useState('192.168.40.111')
   const [adminQrTab, setAdminQrTab] = useState<'wifi' | 'lte'>('wifi')
-
-  // ===== 관리자 인증 상태 (로컬 세션) =====
-  const [authChannel, setAuthChannel] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      return sessionStorage.getItem('admin_auth_channel')
-    }
-    return null
-  })
-  const [loginSelectedChannel, setLoginSelectedChannel] = useState<string>(channelId || '1')
-  const [loginPassword, setLoginPassword] = useState<string>('')
-  const [loginError, setLoginError] = useState<string>('')
-
-  const handleLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    setLoginError('')
-    const inputPass = loginPassword.trim()
-    if (!inputPass) {
-      setLoginError('비밀번호를 입력해주세요.')
-      return
-    }
-
-    // 마스터 비밀번호 ('admin123')인 경우: master 인증
-    if (inputPass === CHANNEL_PASSWORDS.master) {
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('admin_auth_channel', 'master')
-      }
-      setAuthChannel('master')
-      handleChannelSwitch(loginSelectedChannel)
-      return
-    }
-
-    // 선택된 채널 비밀번호 확인
-    const expectedPass = CHANNEL_PASSWORDS[loginSelectedChannel]
-    if (inputPass === expectedPass) {
-      if (typeof window !== 'undefined') {
-        sessionStorage.setItem('admin_auth_channel', loginSelectedChannel)
-      }
-      setAuthChannel(loginSelectedChannel)
-      handleChannelSwitch(loginSelectedChannel)
-    } else {
-      setLoginError('비밀번호가 올바르지 않습니다.')
-    }
-  }
-
-  const handleLogout = () => {
-    if (typeof window !== 'undefined') {
-      sessionStorage.removeItem('admin_auth_channel')
-    }
-    setAuthChannel(null)
-    setLoginPassword('')
-    setLoginError('')
-  }
 
   const originUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : 'http://localhost:5000/'
   const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost'
@@ -500,65 +584,6 @@ export default function AdminPage() {
     setFormOptionA('')
     setFormOptionB('')
     setShowAddModal(false)
-  }
-
-  if (!authChannel) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-navy-dark via-navy to-navy-light flex items-center justify-center p-4">
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="glass-card-dark max-w-md w-full p-8 border border-gold/30 rounded-2xl shadow-2xl text-white"
-        >
-          <div className="text-center mb-8">
-            <h1 className="font-display text-2xl text-gold text-shadow-glow mb-2">관리자 인증</h1>
-            <p className="text-gray-400 text-xs tracking-wider">접근 권한이 있는 채널과 비밀번호를 입력해주세요</p>
-          </div>
-
-          <form onSubmit={handleLoginSubmit} className="space-y-5">
-            <div>
-              <label className="block text-xs font-bold text-gold/80 mb-2">관리 채널 선택</label>
-              <select
-                value={loginSelectedChannel}
-                onChange={(e) => setLoginSelectedChannel(e.target.value)}
-                className="w-full bg-navy border border-gold/30 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-gold"
-              >
-                {AVAILABLE_CHANNELS.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {ch}채널 관리자
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-gold/80 mb-2">비밀번호</label>
-              <input
-                type="password"
-                placeholder="채널 비밀번호 또는 마스터 비밀번호"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                className="w-full bg-navy border border-gold/30 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-gold placeholder:text-gray-500"
-                autoFocus
-              />
-            </div>
-
-            {loginError && (
-              <p className="text-red-400 text-xs font-bold text-center bg-red-950/40 py-2 rounded border border-red-500/30">
-                ⚠️ {loginError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              className="w-full py-3 bg-gradient-to-r from-gold-dark via-gold to-gold-dark text-navy-dark font-display font-extrabold text-sm rounded-lg shadow-lg hover:brightness-110 active:scale-95 transition-all"
-            >
-              대시보드 접속
-            </button>
-          </form>
-        </motion.div>
-      </div>
-    )
   }
 
   return (

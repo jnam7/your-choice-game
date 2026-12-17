@@ -268,11 +268,21 @@ export function useSocketSync() {
 
     const handleGameOver = (data: any) => {
       if (data?.channelId && data.channelId !== effectiveChannelId) return
+      const currentPlayers = useGameStore.getState().players
+      let updatedPlayers: Player[] | undefined
+      if (Array.isArray(data?.survivors) && currentPlayers.length > 0) {
+        const survivorIds = new Set(data.survivors.map((p: any) => (typeof p === 'string' ? p : p?.id)).filter(Boolean))
+        updatedPlayers = currentPlayers.map((p) => ({
+          ...p,
+          status: survivorIds.has(p.id) ? ('alive' as const) : ('eliminated' as const),
+          isAlive: survivorIds.has(p.id),
+        }))
+      }
       syncWithServer({
         phase: 'gameover',
         isGameOver: true,
         soleWinnerId: data?.soleWinnerId || null,
-        ...(Array.isArray(data?.survivors) ? { players: data.survivors } : {}),
+        ...(updatedPlayers ? { players: updatedPlayers } : {}),
       })
     }
 

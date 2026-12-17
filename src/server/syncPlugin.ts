@@ -179,7 +179,7 @@ function clearAllTimers(channelId = '1') {
   }
 }
 
-function startServerVoting(channelId = '1', limit = 15) {
+function startServerVoting(channelId = '1', limit = 15, preserveVotes = false) {
   const ch = getChannel(channelId)
   clearAllTimers(ch.id)
   const duration = Number(limit) || 15
@@ -191,7 +191,9 @@ function startServerVoting(channelId = '1', limit = 15) {
   ch.gameState.votingEndTime = votingEndTime
   ch.gameState.timeLeft = duration
   ch.gameState.isPaused = false
-  ch.gameState.votes = {}
+  if (!preserveVotes) {
+    ch.gameState.votes = {}
+  }
 
   console.log(`⏱️ [Vite Plugin CH ${ch.id} VOTING] ${duration}초 투표 시작 (종료 시각: ${votingEndTime})`)
   broadcastState(ch.id)
@@ -290,6 +292,10 @@ function computeAndPublishResult(channelId = '1') {
 
   if (votesA === votesB) {
     majority = 'tie'
+    eliminatedIds = [...nonVoterIds]
+  } else if (isMinorityMode && (votesA === 0 || votesB === 0)) {
+    // [소수의 선택 룰 - 0표 제외]: 한쪽이 0표면 득표한 쪽 생존, 미투표자만 탈락
+    majority = votesA > 0 ? 'A' : 'B'
     eliminatedIds = [...nonVoterIds]
   } else if (votesA > votesB) {
     if (isMinorityMode) {
@@ -631,9 +637,11 @@ export function syncPlugin(): Plugin {
       const body = await parseJsonBody(req)
       const chId = getChId(body)
       const ch = getChannel(chId)
+      clearAllTimers(ch.id)
       ch.gameState.roundNumber = 1
       ch.gameState.votes = {}
       ch.gameState.currentResult = null
+      ch.gameState.roundResults = []
       ch.gameState.isGameOver = false
       ch.gameState.soleWinnerId = null
       ch.gameState.isPaused = false
@@ -685,10 +693,12 @@ export function syncPlugin(): Plugin {
       const chId = getChId(body)
       const ch = getChannel(chId)
       const { keepPlayers } = body || {}
+      clearAllTimers(ch.id)
       ch.gameState.phase = 'lobby'
       ch.gameState.roundNumber = 0
       ch.gameState.currentQuestion = null
       ch.gameState.currentResult = null
+      ch.gameState.roundResults = []
       ch.gameState.isGameOver = false
       ch.gameState.soleWinnerId = null
       ch.gameState.isPaused = false
@@ -1093,7 +1103,11 @@ export function syncPlugin(): Plugin {
       socket.on('admin:pause_game', (data: any) => {
         const chId = getEventChannelId(data)
         const ch = getChannel(chId)
+        clearAllTimers(ch.id)
         ch.gameState.isPaused = true
+        if (ch.gameState.phase === 'voting' && ch.gameState.votingDeadline) {
+          ch.gameState.timeLeft = Math.max(0, Math.ceil((ch.gameState.votingDeadline - Date.now()) / 1000))
+        }
         broadcastState(ch.id)
       })
 
@@ -1101,16 +1115,22 @@ export function syncPlugin(): Plugin {
         const chId = getEventChannelId(data)
         const ch = getChannel(chId)
         ch.gameState.isPaused = false
-        broadcastState(ch.id)
+        if (ch.gameState.phase === 'voting' && ch.gameState.timeLeft > 0) {
+          startServerVoting(ch.id, ch.gameState.timeLeft, true)
+        } else {
+          broadcastState(ch.id)
+        }
       })
 
       socket.on('admin:reset_game', (data: any, callback?: any) => {
         const chId = getEventChannelId(data)
         const ch = getChannel(chId)
+        clearAllTimers(ch.id)
         ch.gameState.phase = 'lobby'
         ch.gameState.roundNumber = 0
         ch.gameState.currentQuestion = null
         ch.gameState.currentResult = null
+        ch.gameState.roundResults = []
         ch.gameState.isGameOver = false
         ch.gameState.soleWinnerId = null
         ch.gameState.isPaused = false
@@ -1134,10 +1154,12 @@ export function syncPlugin(): Plugin {
       socket.on('admin:clear_all_players', (data: any, callback?: any) => {
         const chId = getEventChannelId(data)
         const ch = getChannel(chId)
+        clearAllTimers(ch.id)
         ch.gameState.phase = 'lobby'
         ch.gameState.roundNumber = 0
         ch.gameState.currentQuestion = null
         ch.gameState.currentResult = null
+        ch.gameState.roundResults = []
         ch.gameState.isGameOver = false
         ch.gameState.soleWinnerId = null
         ch.gameState.players = []

@@ -6,7 +6,7 @@ import { socket } from '../socket'
 import { useGameStore } from '../store/gameStore'
 import { useCountdown } from '../hooks/useCountdown'
 import { useSocketSync } from '../hooks/useSocketSync'
-import { getChannelIdFromUrl, buildChannelUrl } from '../utils/channel'
+import { getChannelIdFromUrl, buildChannelUrl, getChannelRoomName } from '../utils/channel'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import type { Player, ChatMessage, GamePhase } from '../types/game'
 import {
@@ -214,17 +214,18 @@ function TVLobby() {
   useEffect(() => {
     const handlePlayersUpdate = (data: any) => {
       if (!data) return
-      let list: any[] = []
-      if (Array.isArray(data)) list = data
-      else if (data.players && Array.isArray(data.players)) list = data.players
-      else if (data.player) list = [data.player]
-
-      if (list.length > 0) {
+      if (data.channelId && data.channelId !== channelId) return
+      if (Array.isArray(data)) {
+        useGameStore.getState().syncWithServer({ players: data.filter(Boolean) })
+      } else if (data.players && Array.isArray(data.players)) {
+        useGameStore.getState().syncWithServer({ players: data.players.filter(Boolean) })
+      } else if (data.player) {
         const cur = useGameStore.getState().players
-        const map = new Map<string, any>()
-        for (const p of cur) map.set(p.id, p)
-        for (const p of list) map.set(p.id, p)
-        useGameStore.getState().syncWithServer({ players: Array.from(map.values()) })
+        const exists = cur.some((p) => p.id === data.player.id)
+        const nextList = exists
+          ? cur.map((p) => (p.id === data.player.id ? data.player : p))
+          : [...cur, data.player]
+        useGameStore.getState().syncWithServer({ players: nextList })
       }
     }
 
@@ -603,6 +604,8 @@ function TVVoting() {
   const votingDeadline = useGameStore((s) => (s as any).votingEndTime || s.votingDeadline)
   const ruleMode = useGameStore((s) => s.ruleMode)
   const isPaused = useGameStore((s) => s.isPaused)
+  const masterVolume = useGameStore((s) => s.masterVolume ?? 0.8)
+  const isMuted = useGameStore((s) => Boolean(s.isMuted))
   const alivePlayers = playerList.filter((p) => p && p.status === 'alive')
   const voteCount = Object.keys(votes).length
 
@@ -613,10 +616,12 @@ function TVVoting() {
     return timeLimit || 15
   })
 
-  // 15초 투표 카운트다운 시작 즉시 0초 시점에 BGM 즉각 재생 (4초 딜레이 제거)
+  // 15초 투표 카운트다운 시작 즉시 0초 시점에 BGM 즉각 재생 (현재 마스터 볼륨/음소거 상태 반영)
   useEffect(() => {
-    playBGM('/sounds/game_start.mp3')
-  }, [roundNumber])
+    if (!isPaused) {
+      playBGM('/sounds/game_start.mp3', isMuted ? 0 : masterVolume)
+    }
+  }, [roundNumber, isPaused, masterVolume, isMuted])
 
   // 절대 타임스탬프 기반 타이머: setInterval(timeLeft - 1) 완전 폐기 및 100ms 정밀 갱신
   useEffect(() => {
@@ -805,8 +810,6 @@ function TVRevealing() {
 function TVResult() {
   const currentResult = useGameStore((s) => s.currentResult)
   const players = useGameStore((s) => s.players)
-  const isPaused = useGameStore((s) => s.isPaused)
-  const nextRound = useGameStore((s) => s.nextRound)
   const playerList: Player[] = Array.isArray(players) ? players.filter(Boolean) : (players && typeof players === 'object' ? (Object.values(players).filter(Boolean) as Player[]) : [])
   const roundNumber = useGameStore((s) => s.roundNumber)
   const [showBars, setShowBars] = useState(false)
@@ -822,13 +825,7 @@ function TVResult() {
     }
   }, [])
 
-  // 2. 결과 화면 5초 노출 보장 후 다음 단계(다음 라운드 또는 최종 우승자) 자동 진행
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      nextRound()
-    }, 5000)
-    return () => clearTimeout(timer)
-  }, [])
+  // 라운드 전환은 서버(scheduleServerResultTransition) 및 관리자 제어에 단일 위임 (TV 화면 강제 전환 방지)
 
   // 투표 결과 막대 그래프 오픈 시 임팩트 효과음
   useEffect(() => {
@@ -1133,6 +1130,8 @@ function TVGameOver() {
 // ===== TV 우측 약 22% 상시 고정 실시간 응원톡 패널 =====
 function TVLiveChatSidebar() {
   const storeChatMessages = useGameStore((s) => s.chatMessages)
+  const storeChannelId = useGameStore((s) => s.channelId)
+  const channelId = storeChannelId || getChannelIdFromUrl()
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
     const list = storeChatMessages || []
     return [...list].reverse()
@@ -1141,14 +1140,18 @@ function TVLiveChatSidebar() {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
 
-  // 1. 소켓 룸(Room) 조인 확인 및 실시간 채팅 수신 리스너 등록
+  // 1. 현재 채널 전용 소켓 룸(Room) 조인 확인 및 실시간 채팅 수신 리스너 등록
   useEffect(() => {
-    const roomId = 'room:survival_quiz_main'
-    socket.emit('join:room', { roomId })
-    socket.emit('join', roomId)
+    const roomId = getChannelRoomName(channelId)
+    socket.emit('join:room', { roomId, channelId })
+    if (channelId === '1') {
+      socket.emit('join:room', { roomId: 'room:survival_quiz_main', channelId: '1' })
+      socket.emit('join', 'room:survival_quiz_main')
+    }
 
     const handleChatMessage = (rawMsg: any) => {
       if (!rawMsg) return
+      if (rawMsg.channelId && rawMsg.channelId !== channelId) return
       const text = ((rawMsg.text || rawMsg.message || '') + '').trim()
       if (!text) return
 
@@ -1179,7 +1182,7 @@ function TVLiveChatSidebar() {
     return () => {
       socket.off('chat:message', handleChatMessage)
     }
-  }, [])
+  }, [channelId])
 
   // 관리자 채팅 초기화 동기화
   useEffect(() => {
@@ -1313,57 +1316,54 @@ export default function TVPage() {
   // BGM 오디오 타이머 참조
   const fadeIntervalRef = useRef<any>(null)
   const lastTickSecondRef = useRef<number>(-1)
+  const currentChannelId = useGameStore((s) => s.channelId) || urlChannel || '1'
+  const masterVolumeRef = useRef<number>(masterVolume)
+  const isMutedRef = useRef<boolean>(isMuted)
+  masterVolumeRef.current = masterVolume
+  isMutedRef.current = isMuted
 
-  // 관리자 소켓 이벤트로 마스터 볼륨 및 전체 음소거 실시간 수신
+  // 관리자 소켓 이벤트로 마스터 볼륨 및 전체 음소거 실시간 수신 (최신 값 기준 단일 적용 + 채널 격리)
   useEffect(() => {
-    const handleVolumeChange = (data: any) => {
-      const rawVol = typeof data?.masterVolume === 'number' ? data.masterVolume : (typeof data?.volume === 'number' ? data.volume : undefined)
+    const applyVolumeUpdate = (data: any) => {
+      if (!data) return
+      if (data.channelId && data.channelId !== currentChannelId) return
+      const rawVol = typeof data.masterVolume === 'number'
+        ? data.masterVolume
+        : (typeof data.volume === 'number'
+          ? data.volume
+          : (typeof data.bgmVolume === 'number' ? data.bgmVolume : undefined))
+      const nextVol = typeof rawVol === 'number' ? Math.max(0, Math.min(1, rawVol)) : masterVolumeRef.current
+      const nextMuted = typeof data.isMuted === 'boolean' ? data.isMuted : isMutedRef.current
+
       if (typeof rawVol === 'number') {
-        const vol = Math.max(0, Math.min(1, rawVol))
-        setMasterVolume(vol)
-        setSoundMasterVolume(vol)
-        setBgmVolume(vol)
+        masterVolumeRef.current = nextVol
+        setMasterVolume(nextVol)
+        setSoundMasterVolume(nextVol)
       }
-      if (typeof data?.isMuted === 'boolean') {
-        setIsMuted(data.isMuted)
-        setSoundMuted(data.isMuted)
-        setBgmVolume(data.isMuted ? 0 : (masterVolume ?? 0.8))
+      if (typeof data.isMuted === 'boolean') {
+        isMutedRef.current = nextMuted
+        setIsMuted(nextMuted)
+        setSoundMuted(nextMuted)
       }
-    }
-
-    const handleStateSync = (state: any) => {
-      if (typeof state?.masterVolume === 'number') {
-        const vol = Math.max(0, Math.min(1, state.masterVolume))
-        setMasterVolume(vol)
-        setSoundMasterVolume(vol)
-        setBgmVolume(vol)
-      } else if (typeof state?.bgmVolume === 'number') {
-        const vol = Math.max(0, Math.min(1, state.bgmVolume))
-        setMasterVolume(vol)
-        setSoundMasterVolume(vol)
-        setBgmVolume(vol)
-      }
-      if (typeof state?.isMuted === 'boolean') {
-        setIsMuted(state.isMuted)
-        setSoundMuted(state.isMuted)
-        setBgmVolume(state.isMuted ? 0 : (masterVolume ?? 0.8))
+      if (typeof rawVol === 'number' || typeof data.isMuted === 'boolean') {
+        setBgmVolume(nextMuted ? 0 : nextVol)
       }
     }
 
-    socket.on('volume_updated', handleVolumeChange)
-    socket.on('admin:volume_updated', handleVolumeChange)
-    socket.on('game:volume_changed', handleVolumeChange)
-    socket.on('game:state_sync', handleStateSync)
-    socket.on('state:sync', handleStateSync)
+    socket.on('volume_updated', applyVolumeUpdate)
+    socket.on('admin:volume_updated', applyVolumeUpdate)
+    socket.on('game:volume_changed', applyVolumeUpdate)
+    socket.on('game:state_sync', applyVolumeUpdate)
+    socket.on('state:sync', applyVolumeUpdate)
 
     return () => {
-      socket.off('volume_updated', handleVolumeChange)
-      socket.off('admin:volume_updated', handleVolumeChange)
-      socket.off('game:volume_changed', handleVolumeChange)
-      socket.off('game:state_sync', handleStateSync)
-      socket.off('state:sync', handleStateSync)
+      socket.off('volume_updated', applyVolumeUpdate)
+      socket.off('admin:volume_updated', applyVolumeUpdate)
+      socket.off('game:volume_changed', applyVolumeUpdate)
+      socket.off('game:state_sync', applyVolumeUpdate)
+      socket.off('state:sync', applyVolumeUpdate)
     }
-  }, [masterVolume])
+  }, [currentChannelId])
 
   // 컴포넌트 언마운트 시 전역 BGM 정지
   useEffect(() => {
@@ -1373,12 +1373,14 @@ export default function TVPage() {
     }
   }, [])
 
-  // 소켓 이벤트(게임 시작/라운드 시작) 수신 즉시 0초 딜레이 없는 오디오 단일 재생 (돌림노래 방지)
+  // 소켓 이벤트(게임 시작/라운드 시작) 수신 즉시 0초 딜레이 없는 오디오 단일 재생 (돌림노래 방지 + 채널 격리)
   useEffect(() => {
-    const handleImmediateRoundAudio = () => {
+    const handleImmediateRoundAudio = (data?: any) => {
+      if (data?.channelId && data.channelId !== currentChannelId) return
+      if (useGameStore.getState().isPaused) return
       unlockAudioContext()
       if (bgmEnabled) {
-        playBGM('/sounds/game_start.mp3', isMuted ? 0 : (masterVolume ?? 0.8))
+        playBGM('/sounds/game_start.mp3', isMutedRef.current ? 0 : (masterVolumeRef.current ?? 0.8))
       }
     }
 
@@ -1391,7 +1393,7 @@ export default function TVPage() {
       socket.off('game:voting_started', handleImmediateRoundAudio)
       socket.off('start_voting', handleImmediateRoundAudio)
     }
-  }, [masterVolume, isMuted, bgmEnabled])
+  }, [bgmEnabled, currentChannelId])
 
   // 3. 남은 시간 5초 이하 시 BGM 볼륨 25% 자동 감쇠 (Audio Ducking) 적용
   useEffect(() => {

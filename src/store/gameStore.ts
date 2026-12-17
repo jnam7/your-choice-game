@@ -188,6 +188,7 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
           serverHostUrl: state.serverHostUrl,
           currentQuestion: state.currentQuestion,
           currentResult: state.currentResult,
+          roundResults: state.roundResults,
           isFinals: state.isFinals,
           isGameOver: state.isGameOver,
           soleWinnerId: state.soleWinnerId,
@@ -778,6 +779,10 @@ export const useGameStore = create<GameState & GameActions>((set, get) => {
       if (votesA === votesB) {
         // 동률 시: 실제 투표자 전원 생존, 미투표자만 탈락
         majority = 'tie'
+        eliminatedIds = [...nonVoterIds]
+      } else if (isMinorityMode && (votesA === 0 || votesB === 0)) {
+        // [소수의 선택 룰 - 0표 제외]: 한쪽이 0표면 득표가 발생한 쪽이 생존, 미투표자만 탈락
+        majority = votesA > 0 ? 'A' : 'B'
         eliminatedIds = [...nonVoterIds]
       } else if (votesA > votesB) {
         if (isMinorityMode) {

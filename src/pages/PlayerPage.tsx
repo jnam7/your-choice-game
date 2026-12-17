@@ -249,8 +249,8 @@ function WaitingRoom({
   // 대기실 체류 중 서버에 지속적 하트비트 등록 (관리자/TV에 접속 카운트 100% 누락 방지)
   useEffect(() => {
     const channelId = useGameStore.getState().channelId || getChannelIdFromUrl()
-    const localId = currentPlayer?.id || safeStorage.getItem(`lasttwo_player_id_ch_${channelId}`) || safeStorage.getItem('lasttwo_player_id')
-    const localNick = currentPlayer?.nickname || safeStorage.getItem(`lasttwo_player_nickname_ch_${channelId}`) || safeStorage.getItem('lasttwo_player_nickname')
+    const localId = currentPlayer?.id || safeStorage.getItem(`lasttwo_player_id_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_id') : null)
+    const localNick = currentPlayer?.nickname || safeStorage.getItem(`lasttwo_player_nickname_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_nickname') : null)
     if (!localId || !localNick) return
 
     const ensureRegistered = () => {
@@ -520,7 +520,8 @@ function VoteScreen({ currentPlayer }: { currentPlayer?: Player | null }) {
 
   const isEliminated = Boolean(currentPlayer && (currentPlayer.status === 'eliminated' || currentPlayer.isAlive === false))
 
-  const effectiveId = currentPlayer?.id || currentPlayerId || safeStorage.getItem('lasttwo_player_id') || ''
+  const currentCh = useGameStore.getState().channelId || getChannelIdFromUrl()
+  const effectiveId = currentPlayer?.id || currentPlayerId || safeStorage.getItem(`lasttwo_player_id_ch_${currentCh}`) || (currentCh === '1' ? safeStorage.getItem('lasttwo_player_id') : null) || ''
   const myVote = (effectiveId && votes[effectiveId]) as 'A' | 'B' | undefined
   const [selected, setSelected] = useState<'A' | 'B' | null>(myVote || null)
 
@@ -748,6 +749,19 @@ function ResultScreen() {
   const safePlayers = Array.isArray(players) ? players.filter(Boolean) : []
   const currentPlayer = safePlayers.find((p) => p && p.id === currentPlayerId)
   const safeVotes = votes && typeof votes === 'object' ? votes : {}
+  const isSurvivor = Boolean(result && currentPlayerId && Array.isArray(result.survivors) && result.survivors.includes(currentPlayerId))
+
+  // 생존 / 탈락 효과음 및 진동 피드백 (React Hooks 규칙 준수: 조건부 return 전에 호출)
+  useEffect(() => {
+    if (!result) return
+    if (isSurvivor) {
+      playSurviveSound()
+      triggerVibration([100, 50, 100])
+    } else {
+      playEliminatedSound()
+      triggerVibration(400)
+    }
+  }, [result?.questionId, isSurvivor, Boolean(result)])
 
   if (!result) {
     return (
@@ -768,18 +782,6 @@ function ResultScreen() {
   const totalVotes = votesA + votesB
   const pctA = totalVotes > 0 ? Math.round((votesA / totalVotes) * 100) : 0
   const pctB = totalVotes > 0 ? Math.round((votesB / totalVotes) * 100) : 0
-  const isSurvivor = currentPlayerId && Array.isArray(result.survivors) ? result.survivors.includes(currentPlayerId) : false
-
-  // 생존 / 탈락 효과음 및 진동 피드백
-  useEffect(() => {
-    if (isSurvivor) {
-      playSurviveSound()
-      triggerVibration([100, 50, 100])
-    } else {
-      playEliminatedSound()
-      triggerVibration(400)
-    }
-  }, [result.questionId, isSurvivor])
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-4 max-w-md mx-auto">
@@ -1267,8 +1269,8 @@ export default function PlayerPage() {
   // 1. 게임 진행 중 재접속 시 자동 참가/복원 시도 및 관리자 초기화 수신
   useEffect(() => {
     const channelId = useGameStore.getState().channelId || getChannelIdFromUrl()
-    const sId = safeStorage.getItem(`lasttwo_player_id_ch_${channelId}`) || safeStorage.getItem('lasttwo_player_id')
-    const sNick = safeStorage.getItem(`lasttwo_player_nickname_ch_${channelId}`) || safeStorage.getItem('lasttwo_player_nickname')
+    const sId = safeStorage.getItem(`lasttwo_player_id_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_id') : null)
+    const sNick = safeStorage.getItem(`lasttwo_player_nickname_ch_${channelId}`) || (channelId === '1' ? safeStorage.getItem('lasttwo_player_nickname') : null)
 
     // 오직 실제 문제 풀이/투표 진행 중(isPlayPhase)일 때만 백그라운드 재등록
     if (isPlayPhase && sId && sNick) {
@@ -1280,12 +1282,14 @@ export default function PlayerPage() {
       })
     }
 
-    const handleSetReset = () => {
+    const handleSetReset = (data?: any) => {
+      if (data?.channelId && data.channelId !== currentChannelId) return
       // 다음 세트 시작 대기: 닉네임과 세션 유지, 상태만 alive로 부활
       setMyPlayer((prev) => (prev ? { ...prev, status: 'alive', eliminatedRound: undefined } : null))
     }
 
-    const handleGameReset = () => {
+    const handleGameReset = (data?: any) => {
+      if (data?.channelId && data.channelId !== currentChannelId) return
       // 참가자 완전 비우기 / 게임 초기화 시 세션/로컬스토리지 완전 삭제 및 닉네임 입력 폼으로 초기화
       try {
         sessionStorage.removeItem(`player_session_${currentChannelId}`)
@@ -1309,11 +1313,11 @@ export default function PlayerPage() {
       socket.off('game:reset', handleGameReset)
       socket.off('game:player_kicked_all', handleGameReset)
     }
-  }, [setCurrentPlayer, clearCurrentPlayer, isPlayPhase])
+  }, [setCurrentPlayer, clearCurrentPlayer, isPlayPhase, currentChannelId])
 
   // 2. 서버 players 목록에서 내 최신 상태(생존/탈락)를 안전하게 반영 (절대 null로 튕기지 않음)
-  const currentChSavedId = safeStorage.getItem(`lasttwo_player_id_ch_${currentChannelId}`) || safeStorage.getItem('lasttwo_player_id')
-  const currentChSavedNick = safeStorage.getItem(`lasttwo_player_nickname_ch_${currentChannelId}`) || safeStorage.getItem('lasttwo_player_nickname')
+  const currentChSavedId = safeStorage.getItem(`lasttwo_player_id_ch_${currentChannelId}`) || (currentChannelId === '1' ? safeStorage.getItem('lasttwo_player_id') : null)
+  const currentChSavedNick = safeStorage.getItem(`lasttwo_player_nickname_ch_${currentChannelId}`) || (currentChannelId === '1' ? safeStorage.getItem('lasttwo_player_nickname') : null)
   const sessionUser = getPlayerSession(currentChannelId)
 
   const foundInList = players.find((p) => p && p.id === (myPlayer?.id || currentPlayerId || sessionUser?.playerId || currentChSavedId))
