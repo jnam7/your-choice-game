@@ -315,8 +315,8 @@ function TVLobby() {
     }
   }, [])
 
-  // 관리자 설정 기반 현재 활성 QR 모드 ('wifi' | 'tunnel')
-  const isTunnelMode = qrMode === 'tunnel' || qrMode === ('external' as any)
+  // 관리자 설정 기반 현재 활성 QR 모드 ('wifi' | 'tunnel', 기본값 외부 QR 'tunnel')
+  const isTunnelMode = (qrMode || 'tunnel') === 'tunnel' || qrMode === ('external' as any)
   const activeTab: 'wifi' | 'tunnel' = isTunnelMode ? 'tunnel' : 'wifi'
   const activeJoinUrl = activeTab === 'wifi' ? wifiUrl : (publicLteUrl || '')
 

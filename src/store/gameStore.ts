@@ -72,7 +72,7 @@ const defaultInitialState: GameState = {
   channelId: initialChannelId,
   roundNumber: 0,
   ruleMode: 'majority',
-  qrMode: 'wifi',
+  qrMode: 'tunnel',
   currentQuestion: null,
   timeLeft: 15,
   timeLimit: 15,

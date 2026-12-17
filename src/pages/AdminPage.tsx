@@ -311,7 +311,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
   const [isEditingUrl, setIsEditingUrl] = useState(false)
   const [tunnelUrl, setTunnelUrl] = useState('')
   const [localIp, setLocalIp] = useState('192.168.40.111')
-  const [adminQrTab, setAdminQrTab] = useState<'wifi' | 'lte'>('wifi')
+  const [adminQrTab, setAdminQrTab] = useState<'wifi' | 'lte'>('lte')
 
   const originUrl = typeof window !== 'undefined' ? `${window.location.origin}/` : 'http://localhost:5000/'
   const hostname = typeof window !== 'undefined' ? window.location.hostname : 'localhost'
@@ -1241,7 +1241,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
                 <button
                   type="button"
                   onClick={() => handleUpdateQrMode('wifi')}
-                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${(qrMode || 'wifi') === 'wifi'
+                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${(qrMode || 'tunnel') === 'wifi'
                       ? 'bg-emerald-500 text-navy-dark border-emerald-400 shadow-lg shadow-emerald-500/30 font-extrabold'
                       : 'bg-navy-dark border-emerald-500/30 text-gray-300 hover:text-white'
                     }`}
@@ -1252,7 +1252,7 @@ function AdminDashboard({ authChannel, onLogout: handleLogout }: { authChannel: 
                 <button
                   type="button"
                   onClick={() => handleUpdateQrMode('tunnel')}
-                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${qrMode === 'tunnel'
+                  className={`flex-1 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${(qrMode || 'tunnel') === 'tunnel'
                       ? 'bg-gold text-navy-dark border-gold shadow-lg shadow-gold/30 font-extrabold'
                       : 'bg-navy-dark border-gold/30 text-gray-300 hover:text-white'
                     }`}

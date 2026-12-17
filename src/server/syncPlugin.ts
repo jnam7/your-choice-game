@@ -71,7 +71,7 @@ function createInitialGameState(channelId = '1'): ServerGameState {
     phase: 'lobby',
     roundNumber: 0,
     ruleMode: 'majority',
-    qrMode: 'wifi',
+    qrMode: 'tunnel',
     serverHostUrl: '',
     bgmVolume: 0.8,
     masterVolume: 0.8,

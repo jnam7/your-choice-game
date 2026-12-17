@@ -70,7 +70,7 @@ export function useSocketSync() {
         phase: serverState.phase,
         roundNumber: serverState.roundNumber,
         ...(serverState.ruleMode ? { ruleMode: serverState.ruleMode } : {}),
-        qrMode: serverState.qrMode || 'wifi',
+        qrMode: serverState.qrMode || 'tunnel',
         ...(serverState.serverHostUrl ? { serverHostUrl: serverState.serverHostUrl } : {}),
         currentQuestion: serverState.currentQuestion,
         currentResult: serverState.currentResult,
