@@ -26,7 +26,7 @@ const CHANNEL_PASSWORDS: Record<string, string> = {
   '3': '3333',
   '4': '4444',
   '5': '5555',
-  master: '9999',
+  master: 'admin123',
 }
 
 // ===== 상태 뱃지 =====
@@ -197,7 +197,7 @@ export default function AdminPage() {
       return
     }
 
-    // 마스터 비밀번호 ('9999')인 경우: master 인증
+    // 마스터 비밀번호 ('admin123')인 경우: master 인증
     if (inputPass === CHANNEL_PASSWORDS.master) {
       if (typeof window !== 'undefined') {
         sessionStorage.setItem('admin_auth_channel', 'master')
